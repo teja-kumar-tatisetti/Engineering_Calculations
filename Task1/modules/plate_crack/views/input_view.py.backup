@@ -1,0 +1,500 @@
+﻿"""
+Input view for the Plate Crack SIF Analysis module.
+Handles solution selection, all input fields, stress table, and live validation feedback.
+"""
+from __future__ import annotations
+import logging
+import math
+from typing import Callable, Dict, List, Optional
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont, QDoubleValidator
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
+    QLabel, QLineEdit, QComboBox, QPushButton,
+    QGroupBox, QScrollArea, QFrame, QTableWidget,
+    QTableWidgetItem, QHeaderView, QSizePolicy, QSplitter,
+    QTextEdit, QSpacerItem,
+)
+
+from calculations.models import (
+    CrackInputs, ArbitraryStressPoint,
+    SolutionID, SOLUTION_DISPLAY_NAMES, SOLUTION_ORDER,
+    ValidationResult, ValidationSeverity,
+)
+from calculations.validator import validate_inputs
+from core.theme import C
+# Legacy alias kept for any remaining uses
+P = C
+
+logger = logging.getLogger(__name__)
+
+# ── Solution → required fields ───────────────────────────────────────────────
+_FIELDS: Dict[str, List[str]] = {
+    SolutionID.THROUGH_WALL_MEMBRANE_BENDING:
+        ["t","a","W","sigma_m","sigma_b"],
+    SolutionID.SURFACE_CRACK_INFINITE_POLYNOMIAL:
+        ["t","a","sigma_0","sigma_1","sigma_2","sigma_3","sigma_4"],
+    SolutionID.SURFACE_CRACK_INFINITE_ARBITRARY:
+        ["t","a","_table"],
+    SolutionID.SEMI_ELLIPTICAL_SURFACE_MEMBRANE_BENDING:
+        ["t","a","c","W","phi","sigma_m","sigma_b"],
+    SolutionID.SEMI_ELLIPTICAL_SURFACE_POLYNOMIAL:
+        ["t","a","c","W","phi","sigma_0","sigma_1","sigma_2","sigma_3","sigma_4"],
+    SolutionID.SEMI_ELLIPTICAL_SURFACE_ARBITRARY:
+        ["t","a","c","W","phi","_table"],
+    SolutionID.EMBEDDED_INFINITE_POLYNOMIAL:
+        ["t","a","z","sigma_0","sigma_1","sigma_2","sigma_3","sigma_4"],
+    SolutionID.ELLIPTICAL_EMBEDDED_MEMBRANE_BENDING:
+        ["t","a","c","z","W","phi","sigma_m","sigma_b"],
+    SolutionID.ELLIPTICAL_EMBEDDED_POLYNOMIAL:
+        ["t","a","c","z","W","phi","sigma_0","sigma_1","sigma_2","sigma_3","sigma_4"],
+}
+
+_LABELS: Dict[str, str] = {
+    "t":       "t  –  Plate Thickness (mm)",
+    "a":       "a  –  Crack Depth (mm)",
+    "c":       "c  –  Crack Half-Length (mm)",
+    "W":       "W  –  Plate Width (mm)",
+    "z":       "z  –  Crack Centre Depth (mm)",
+    "phi":     "φ  –  Angle φ (°)",
+    "sigma_m": "σ_m  –  Membrane Stress (MPa)",
+    "sigma_b": "σ_b  –  Bending Stress (MPa)",
+    "sigma_0": "σ₀  (MPa)",
+    "sigma_1": "σ₁  (MPa)",
+    "sigma_2": "σ₂  (MPa)",
+    "sigma_3": "σ₃  (MPa)",
+    "sigma_4": "σ₄  (MPa)",
+}
+
+_TOOLTIPS: Dict[str, str] = {
+    "t":       "Plate thickness in mm. Must be positive.",
+    "a":       "Crack depth from nearest surface (mm). 0 < a < t.",
+    "c":       "Crack half-length along the surface (mm).",
+    "W":       "Full plate width (mm). Half-width is W/2.",
+    "z":       "Distance from near surface to crack centre (mm). Embedded cracks only.",
+    "phi":     "Parametric angle φ (°). 0° = deepest point, 90° = surface intersection.",
+    "sigma_m": "Membrane (uniform) stress component (MPa).",
+    "sigma_b": "Bending stress at surface (MPa). Can be negative.",
+    "sigma_0": "Constant term of polynomial stress (MPa): σ(x) = σ₀ + σ₁(x/t) + ...",
+    "sigma_1": "Linear coefficient of polynomial stress (MPa).",
+    "sigma_2": "Quadratic coefficient (MPa).",
+    "sigma_3": "Cubic coefficient (MPa).",
+    "sigma_4": "Quartic coefficient (MPa).",
+}
+
+_GEO_FIELDS    = {"t","a","c","W","z","phi"}
+_STRESS_FIELDS = {"sigma_m","sigma_b","sigma_0","sigma_1","sigma_2","sigma_3","sigma_4"}
+
+
+class InputView(QWidget):
+    """
+    Full input view — solution selector, dynamic fields, stress table,
+    live validation panel, and unit system selector.
+    """
+    inputs_changed   = Signal()       # any field changes
+    solution_changed = Signal(str)    # solution_id
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._vars:         Dict[str, QLineEdit] = {}
+        self._error_labels: Dict[str, QLabel]   = {}
+        self._table_rows:   List[tuple]          = []  # (x_edit, s_edit)
+        self._current_solution = SOLUTION_ORDER[0]
+        self._build_ui()
+
+    # ── UI construction ──────────────────────────────────────────────────────
+
+    def _build_ui(self) -> None:
+        main_layout = QHBoxLayout(self)
+        main_layout.setContentsMargins(12, 12, 12, 12)
+        main_layout.setSpacing(12)
+
+        # ── Left: solution + fields (scrollable) ──────────────────────────
+        left_scroll = QScrollArea()
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setMinimumWidth(340)
+        left_scroll.setMaximumWidth(420)
+        left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        self._left_widget = QWidget()
+        self._left_layout = QVBoxLayout(self._left_widget)
+        self._left_layout.setContentsMargins(8, 8, 8, 8)
+        self._left_layout.setSpacing(10)
+
+        # Solution selector — clean card
+        sol_group = QGroupBox("Analysis Solution")
+        sol_group.setStyleSheet(
+            f"QGroupBox{{background:{C.BG_SURFACE}; border:1px solid {C.BORDER};"
+            f"border-radius:10px; margin-top:14px; padding-top:8px;}}"
+            f"QGroupBox::title{{color:{C.TEXT_PRIMARY}; font-size:13px; font-weight:600;}}"
+        )
+        sol_layout = QVBoxLayout(sol_group)
+        self._solution_combo = QComboBox()
+        for sid in SOLUTION_ORDER:
+            self._solution_combo.addItem(SOLUTION_DISPLAY_NAMES[sid], sid)
+        self._solution_combo.setFont(QFont("Segoe UI", 11))
+        self._solution_combo.currentIndexChanged.connect(self._on_solution_changed)
+        sol_layout.addWidget(self._solution_combo)
+        self._left_layout.addWidget(sol_group)
+
+        # Units — clean inline label, no GroupBox
+        units_row = QHBoxLayout()
+        units_row.setContentsMargins(0, 0, 0, 0)
+        units_lbl_cap = QLabel("Units:")
+        units_lbl_cap.setFont(QFont("Segoe UI", 12, QFont.Weight.DemiBold))
+        units_lbl_cap.setStyleSheet(f"color:{C.TEXT_PRIMARY}; background:transparent;")
+        units_row.addWidget(units_lbl_cap)
+        self._units_label = QLabel("SI  —  mm  |  MPa  |  MPa\u221amm")
+        self._units_label.setFont(QFont("Segoe UI", 12))
+        self._units_label.setStyleSheet(
+            f"color:{C.TEAL}; background:transparent; font-weight:600;"
+        )
+        units_row.addWidget(self._units_label)
+        units_row.addStretch()
+        units_w = QWidget()
+        units_w.setLayout(units_row)
+        self._left_layout.addWidget(units_w)
+
+        # Dynamic fields area — clean card
+        self._fields_group = QGroupBox("Input Parameters")
+        self._fields_group.setStyleSheet(
+            f"QGroupBox{{background:{C.BG_SURFACE}; border:1px solid {C.BORDER};"
+            f"border-radius:10px; margin-top:14px; padding-top:8px;}}"
+            f"QGroupBox::title{{color:{C.TEXT_PRIMARY}; font-size:13px; font-weight:600;}}"
+        )
+        self._fields_layout = QFormLayout()
+        self._fields_layout.setContentsMargins(10, 8, 10, 8)
+        self._fields_layout.setSpacing(8)
+        self._fields_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        self._fields_group.setLayout(self._fields_layout)
+        self._left_layout.addWidget(self._fields_group)
+        self._left_layout.addStretch()
+
+        left_scroll.setWidget(self._left_widget)
+
+        # ── Right: validation panel ───────────────────────────────────────
+        right_widget = QWidget()
+        right_layout = QVBoxLayout(right_widget)
+        right_layout.setContentsMargins(8, 8, 8, 8)
+        right_layout.setSpacing(8)
+        right_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        val_group = QGroupBox("Validation")
+        val_layout = QVBoxLayout(val_group)
+        self._val_display = QTextEdit()
+        self._val_display.setReadOnly(True)
+        self._val_display.setFont(QFont("Segoe UI", 10))
+        self._val_display.setMinimumHeight(120)
+        self._val_display.setMaximumHeight(220)
+        val_layout.addWidget(self._val_display)
+        right_layout.addWidget(val_group)
+
+        # Notes input
+        notes_group = QGroupBox("Notes")
+        notes_layout = QVBoxLayout(notes_group)
+        self._notes_edit = QTextEdit()
+        self._notes_edit.setPlaceholderText("Optional project notes …")
+        self._notes_edit.setFont(QFont("Segoe UI", 10))
+        self._notes_edit.setMaximumHeight(120)
+        self._notes_edit.textChanged.connect(self.inputs_changed)
+        notes_layout.addWidget(self._notes_edit)
+        right_layout.addWidget(notes_group)
+        right_layout.addStretch()
+
+        # ── Splitter ─────────────────────────────────────────────────────
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.addWidget(left_scroll)
+        splitter.addWidget(right_widget)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 1)
+        main_layout.addWidget(splitter)
+
+        self._refresh_fields()
+
+    # ── Solution changed ─────────────────────────────────────────────────────
+
+    def _on_solution_changed(self, _idx: int) -> None:
+        try:
+            self._current_solution = self._solution_combo.currentData()
+            self._refresh_fields()
+            self.solution_changed.emit(self._current_solution)
+            self.inputs_changed.emit()
+        except Exception as exc:
+            logger.exception("Error on solution change: %s", exc)
+
+    # ── Dynamic fields ───────────────────────────────────────────────────────
+
+    def _refresh_fields(self) -> None:
+        try:
+            # Clear layout
+            while self._fields_layout.rowCount():
+                self._fields_layout.removeRow(0)
+            self._vars.clear()
+            self._error_labels.clear()
+            self._table_rows.clear()
+
+            fields = _FIELDS.get(self._current_solution, [])
+            geo    = [f for f in fields if f in _GEO_FIELDS]
+            stress = [f for f in fields if f in _STRESS_FIELDS]
+            has_table = "_table" in fields
+
+            if geo:
+                self._fields_layout.addRow(self._section_sep("Geometry"))
+                for f in geo:
+                    self._add_field(f)
+
+            if stress:
+                self._fields_layout.addRow(self._section_sep("Stress Inputs"))
+                for f in stress:
+                    self._add_field(f)
+
+            if has_table:
+                self._fields_layout.addRow(self._section_sep("Arbitrary Stress Profile"))
+                self._add_stress_table()
+
+        except Exception as exc:
+            logger.exception("Error refreshing fields: %s", exc)
+
+    def _section_sep(self, text: str) -> QLabel:
+        """Clean section label — no grey rectangle, just a styled heading."""
+        from core.theme import C
+        lbl = QLabel(text)
+        lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        lbl.setStyleSheet(
+            f"color:{C.TEXT_SECONDARY}; background:transparent;"
+            "padding: 8px 0 2px 0; letter-spacing: 0.3px;"
+        )
+        lbl.setFixedHeight(30)
+        return lbl
+
+    def _add_field(self, field: str) -> None:
+        label_text = _LABELS.get(field, field)
+        lbl = QLabel(label_text)
+        lbl.setFont(QFont("Segoe UI", 10))
+        lbl.setToolTip(_TOOLTIPS.get(field, ""))
+
+        entry = QLineEdit()
+        entry.setFont(QFont("Consolas", 10))
+        entry.setFixedWidth(130)
+        entry.setToolTip(_TOOLTIPS.get(field, ""))
+        entry.setPlaceholderText("e.g. 25.0")
+        entry.textChanged.connect(self._on_field_changed)
+
+        err_lbl = QLabel("")
+        err_lbl.setFont(QFont("Segoe UI", 8))
+        err_lbl.setStyleSheet(f"color: {P.ERROR_FG};")
+        err_lbl.setWordWrap(True)
+
+        row_widget = QWidget()
+        row_layout = QVBoxLayout(row_widget)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(1)
+        row_layout.addWidget(entry)
+        row_layout.addWidget(err_lbl)
+
+        self._fields_layout.addRow(lbl, row_widget)
+        self._vars[field] = entry
+        self._error_labels[field] = err_lbl
+
+    def _add_stress_table(self) -> None:
+        container = QWidget()
+        v = QVBoxLayout(container)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(4)
+
+        info = QLabel("Enter x/t (0–1) and Stress (MPa). Minimum 2 rows required.")
+        info.setFont(QFont("Segoe UI", 9))
+        info.setStyleSheet(f"color: {P.DARK_GRAY};")
+        info.setWordWrap(True)
+        v.addWidget(info)
+
+        self._stress_table = QTableWidget(0, 2)
+        self._stress_table.setHorizontalHeaderLabels(["x/t", "Stress (MPa)"])
+        self._stress_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch)
+        self._stress_table.setFont(QFont("Consolas", 10))
+        self._stress_table.setMinimumHeight(160)
+        self._stress_table.setMaximumHeight(300)
+        self._stress_table.itemChanged.connect(self._on_field_changed)
+        v.addWidget(self._stress_table)
+
+        btn_row = QHBoxLayout()
+        add_btn = QPushButton("+ Add Row")
+        add_btn.setObjectName("secondaryBtn")
+        add_btn.setFixedWidth(100)
+        add_btn.clicked.connect(self._add_table_row)
+        rem_btn = QPushButton("− Remove")
+        rem_btn.setObjectName("secondaryBtn")
+        rem_btn.setFixedWidth(100)
+        rem_btn.clicked.connect(self._remove_table_row)
+        btn_row.addWidget(add_btn)
+        btn_row.addWidget(rem_btn)
+        btn_row.addStretch()
+        v.addLayout(btn_row)
+
+        err_lbl = QLabel("")
+        err_lbl.setFont(QFont("Segoe UI", 8))
+        err_lbl.setStyleSheet(f"color: {P.ERROR_FG};")
+        v.addWidget(err_lbl)
+        self._error_labels["stress_table"] = err_lbl
+
+        # Seed 5 rows
+        for _ in range(5):
+            self._add_table_row()
+
+        self._fields_layout.addRow(container)
+
+    def _add_table_row(self) -> None:
+        try:
+            row = self._stress_table.rowCount()
+            self._stress_table.insertRow(row)
+            self._stress_table.setItem(row, 0, QTableWidgetItem(""))
+            self._stress_table.setItem(row, 1, QTableWidgetItem(""))
+        except Exception as exc:
+            logger.exception("Error adding table row: %s", exc)
+
+    def _remove_table_row(self) -> None:
+        try:
+            if self._stress_table.rowCount() > 2:
+                self._stress_table.removeRow(self._stress_table.rowCount() - 1)
+                self._on_field_changed()
+        except Exception as exc:
+            logger.exception("Error removing table row: %s", exc)
+
+    # ── Field changes → live validate ────────────────────────────────────────
+
+    def _on_field_changed(self, *_args) -> None:
+        try:
+            self.inputs_changed.emit()
+            self._run_live_validation()
+        except Exception as exc:
+            logger.exception("Error in field-changed handler: %s", exc)
+
+    def _run_live_validation(self) -> None:
+        try:
+            inputs = self.get_inputs()
+            result = validate_inputs(inputs)
+            self._show_validation(result)
+            # Field-level colouring
+            for field, entry in self._vars.items():
+                has_error = any(m.field == field and
+                                m.severity == ValidationSeverity.ERROR
+                                for m in result.messages)
+                entry.setProperty("invalid", "true" if has_error else "false")
+                entry.style().unpolish(entry)
+                entry.style().polish(entry)
+            for field, lbl in self._error_labels.items():
+                msgs = [m.message for m in result.messages if m.field == field]
+                lbl.setText(msgs[0] if msgs else "")
+        except Exception as exc:
+            logger.exception("Error in live validation: %s", exc)
+
+    def _show_validation(self, result: ValidationResult) -> None:
+        try:
+            html_parts = []
+            if result.is_valid and not result.warnings:
+                html_parts.append(
+                    f'<p style="color:{P.SUCCESS_FG};">✔ All inputs valid</p>')
+            for m in result.errors:
+                html_parts.append(
+                    f'<p style="color:{P.ERROR_FG};">✖ [{m.field}] {m.message}</p>')
+            for m in result.warnings:
+                html_parts.append(
+                    f'<p style="color:{P.WARN_FG};">⚠ [{m.field}] {m.message}</p>')
+            self._val_display.setHtml("".join(html_parts) or
+                                      f'<p style="color:{P.DARK_GRAY};">Enter values to validate.</p>')
+        except Exception as exc:
+            logger.exception("Error showing validation: %s", exc)
+
+    # ── Public API ────────────────────────────────────────────────────────────
+
+    def get_inputs(self) -> CrackInputs:
+        inp = CrackInputs(solution_id=self._current_solution)
+        for field, entry in self._vars.items():
+            raw = entry.text().strip()
+            if raw:
+                try:
+                    setattr(inp, field, float(raw))
+                except (ValueError, AttributeError):
+                    pass
+        # Stress table
+        if hasattr(self, "_stress_table"):
+            table = []
+            for r in range(self._stress_table.rowCount()):
+                xi = self._stress_table.item(r, 0)
+                si = self._stress_table.item(r, 1)
+                if xi and si and xi.text().strip() and si.text().strip():
+                    try:
+                        table.append(ArbitraryStressPoint(
+                            x_over_t=float(xi.text()), stress_mpa=float(si.text())))
+                    except ValueError:
+                        pass
+            inp.stress_table = table
+        return inp
+
+    def get_notes(self) -> str:
+        return self._notes_edit.toPlainText()
+
+    def get_solution_id(self) -> str:
+        return self._current_solution
+
+    def set_solution(self, sid: str) -> None:
+        try:
+            idx = SOLUTION_ORDER.index(sid) if sid in SOLUTION_ORDER else 0
+            self._solution_combo.setCurrentIndex(idx)
+        except Exception as exc:
+            logger.exception("Error setting solution: %s", exc)
+
+    def load_inputs(self, data: dict) -> None:
+        try:
+            for key, val in data.items():
+                if key in self._vars:
+                    self._vars[key].setText(str(val) if val is not None else "")
+        except Exception as exc:
+            logger.exception("Error loading inputs: %s", exc)
+
+    def load_stress_table(self, rows: list) -> None:
+        try:
+            if not hasattr(self, "_stress_table"):
+                return
+            self._stress_table.setRowCount(0)
+            for row in rows:
+                r = self._stress_table.rowCount()
+                self._stress_table.insertRow(r)
+                self._stress_table.setItem(r, 0, QTableWidgetItem(str(row.get("x_over_t", ""))))
+                self._stress_table.setItem(r, 1, QTableWidgetItem(str(row.get("stress_mpa", ""))))
+        except Exception as exc:
+            logger.exception("Error loading stress table: %s", exc)
+
+    def get_inputs_dict(self) -> dict:
+        return {k: v.text().strip() for k, v in self._vars.items()}
+
+    def get_stress_table_data(self) -> list:
+        rows = []
+        if hasattr(self, "_stress_table"):
+            for r in range(self._stress_table.rowCount()):
+                xi = self._stress_table.item(r, 0)
+                si = self._stress_table.item(r, 1)
+                rows.append({
+                    "x_over_t":   xi.text() if xi else "",
+                    "stress_mpa": si.text() if si else "",
+                })
+        return rows
+
+    def reset(self) -> None:
+        try:
+            for entry in self._vars.values():
+                entry.setText("")
+            for lbl in self._error_labels.values():
+                lbl.setText("")
+            if hasattr(self, "_stress_table"):
+                for r in range(self._stress_table.rowCount()):
+                    for c in range(self._stress_table.columnCount()):
+                        item = self._stress_table.item(r, c)
+                        if item:
+                            item.setText("")
+            self._notes_edit.clear()
+            self._val_display.clear()
+        except Exception as exc:
+            logger.exception("Error resetting inputs: %s", exc)

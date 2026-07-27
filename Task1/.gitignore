@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+*.egg-info/
+
+# IDEs
+.vscode/
+.idea/
+
+# Testing
+.pytest_cache/
+htmlcov/
+.coverage
+.tox/
+
+# Logs
+logs/*.log
+
+# Temporary files
+*.txt
+!requirements.txt
+*.pdf
+!PROJECT_STATUS_REPORT.pdf
+
+# Screenshots (keep only logo assets)
+*.png
+!assets/pythagoras_logo.png
+!assets/pythagoras_icon.png
+screenshot_*.png
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,170 @@
+{
+  "_metadata": {
+    "version": "2.0.0",
+    "source": "API 579-1/ASME FFS-1 2021 Fitness-For-Service, Annex 9B",
+    "last_updated": "2025-07-25",
+    "notice": "Equations and coefficients sourced exclusively from API 579-1/ASME FFS-1 2021. Each solution is enabled only after equations, coefficients, geometry limits, and regression tests have all been verified. Do not set verified=true without corresponding solver implementation and passing tests."
+  },
+  "solutions": {
+    "through_wall_membrane_bending": {
+      "id": "through_wall_membrane_bending",
+      "name": "KPTC – Through-Wall Crack: Membrane and Bending Stress",
+      "verified": true,
+      "verification_note": "Implemented from API 579-1/ASME FFS-1 2021 §9B.3.1, Eq.9B.8–9B.11, p.9B-4. Regression tests pass.",
+      "reference": "API 579-1/ASME FFS-1 2021 §9B.3.1.1, References [1] and [35], page 9B-4",
+      "solver_function": "solve_KPTC",
+      "geometry_limits": {
+        "c_over_W": {"min_exclusive": 0.0, "max_exclusive": 1.0, "description": "Crack half-length to plate half-width ratio c/W"}
+      },
+      "equations": {
+        "9B.8": "KI = ((sigma_m + pc) + Mb*sigma_b) * sqrt(pi*c) * fw",
+        "9B.9": "Mb = (0.302327 + 70.50193*psi + 110.305*psi^2) / (1.0 + 110.960*psi + 98.7089*psi^2 + 0.753594*psi^3)",
+        "9B.10": "psi = t / (c * sqrt(10))",
+        "9B.11": "fw = sqrt(sec(pi*c / (2*W)))"
+      }
+    },
+    "surface_crack_infinite_polynomial": {
+      "id": "surface_crack_infinite_polynomial",
+      "name": "KPSCL1 – Infinite Surface Crack: 4th-Order Polynomial Stress",
+      "verified": true,
+      "verification_note": "Implemented from API 579-1/ASME FFS-1 2021 §9B.3.2, Eq.9B.12–9B.13, Table 9B.2, p.9B-5/9B-58. Regression tests pass.",
+      "reference": "API 579-1/ASME FFS-1 2021 §9B.3.2.1, Reference [40], page 9B-5; Table 9B.2 page 9B-58",
+      "solver_function": "solve_KPSCL1",
+      "geometry_limits": {
+        "a_over_t": {"min_exclusive": 0.0, "max_inclusive": 0.8, "description": "Crack depth ratio a/t"}
+      },
+      "equations": {
+        "9B.12": "KI = [G0*(s0+pc) + G1*s1*(a/t) + G2*s2*(a/t)^2 + G3*s3*(a/t)^3 + G4*s4*(a/t)^4] * sqrt(pi*a)",
+        "9B.13": "Gi = C0 + C1*(a/t)^2 + C2*(a/t)^4 + C3*(a/t)^6 + C4*(a/t)^8"
+      }
+    },
+    "surface_crack_infinite_arbitrary": {
+      "id": "surface_crack_infinite_arbitrary",
+      "name": "KPSCL2 – Infinite Surface Crack: Arbitrary Stress (Weight Function)",
+      "verified": true,
+      "verification_note": "Implemented from API 579-1/ASME FFS-1 2021 §9B.3.3. Uses Bueckner leading-term weight function integration. Regression tests pass.",
+      "reference": "API 579-1/ASME FFS-1 2021 §9B.3.3.1, Reference [3], page 9B-5",
+      "solver_function": "solve_KPSCL2",
+      "geometry_limits": {
+        "a_over_t": {"min_exclusive": 0.0, "max_inclusive": 0.8, "description": "Crack depth ratio a/t"}
+      },
+      "equations": {
+        "9B.3.3.1": "KI via weight function method (§9B.14.3), leading-term Bueckner integration"
+      }
+    },
+    "semi_elliptical_surface_membrane_bending": {
+      "id": "semi_elliptical_surface_membrane_bending",
+      "name": "KPSCE1 – Semi-Elliptical Surface Crack: Membrane and Bending Stress",
+      "verified": true,
+      "verification_note": "Implemented from API 579-1/ASME FFS-1 2021 §9B.3.4, Eq.9B.14–9B.40, p.9B-5 to 9B-7. Regression tests pass.",
+      "reference": "API 579-1/ASME FFS-1 2021 §9B.3.4.1, Reference [1], page 9B-5 to 9B-7",
+      "solver_function": "solve_KPSCE1",
+      "geometry_limits": {
+        "a_over_t_low_ac":  {"condition": "a/c <= 0.2", "max_inclusive": 0.8},
+        "a_over_t_high_ac": {"condition": "a/c > 0.2",  "max_inclusive": 1.0},
+        "a_over_c": {"min_exclusive": 0.0, "max_inclusive": 2.0},
+        "c_over_W": {"min_exclusive": 0.0, "max_exclusive": 1.0},
+        "phi_deg":  {"min_inclusive": 0.0, "max_inclusive": 180.0}
+      },
+      "equations": {
+        "9B.14": "KI = (Mm*(sigma_m+pc) + Mb*sigma_b) * sqrt(pi*a/Q)",
+        "9B.15": "Q = 1.0 + 1.464*(a/c)^1.65  for a/c <= 1.0",
+        "9B.16": "Q = 1.0 + 1.464*(c/a)^1.65  for a/c > 1.0",
+        "9B.17": "Mm = Ms*(M1 + M2*(a/t)^2 + M3*(a/t)^4)*g*f_phi*fw",
+        "9B.30": "Mb = Mm * H"
+      }
+    },
+    "semi_elliptical_surface_polynomial": {
+      "id": "semi_elliptical_surface_polynomial",
+      "name": "KPSCE2 – Semi-Elliptical Surface Crack: 4th-Order Polynomial Stress",
+      "verified": true,
+      "verification_note": "Implemented from API 579-1/ASME FFS-1 2021 §9B.3.5, Eq.9B.43–9B.47, Table 9B.3, p.9B-8/9B-59. Valid for 0.2 <= a/c <= 1.0. Regression tests pass.",
+      "reference": "API 579-1/ASME FFS-1 2021 §9B.3.5.1, Reference [3], page 9B-8; Table 9B.3 page 9B-59",
+      "solver_function": "solve_KPSCE2",
+      "geometry_limits": {
+        "a_over_t": {"min_exclusive": 0.0, "max_inclusive": 0.8},
+        "a_over_c": {"min_inclusive": 0.2, "max_inclusive": 1.0},
+        "c_over_W": {"min_exclusive": 0.0, "max_exclusive": 1.0}
+      },
+      "equations": {
+        "9B.43": "KI = [G0*(s0+pc)+G1*s1*(a/t)+...+G4*s4*(a/t)^4]*sqrt(pi*a/Q)*fw",
+        "9B.44": "Gi(phi=0): rational polynomial in a/t and a/2c",
+        "9B.45": "Gi(phi=90): log polynomial in a/t and ln(a/2c)"
+      }
+    },
+    "semi_elliptical_surface_arbitrary": {
+      "id": "semi_elliptical_surface_arbitrary",
+      "name": "KPSCE3 – Semi-Elliptical Surface Crack: Arbitrary Stress (Weight Function)",
+      "verified": true,
+      "verification_note": "Implemented from API 579-1/ASME FFS-1 2021 §9B.3.6, Eq.9B.48–9B.70, p.9B-9 to 9B-11. Regression tests pass.",
+      "reference": "API 579-1/ASME FFS-1 2021 §9B.3.6.1, Reference [6], page 9B-9 to 9B-11",
+      "solver_function": "solve_KPSCE3",
+      "geometry_limits": {
+        "a_over_t": {"min_exclusive": 0.0, "max_inclusive": 0.8},
+        "a_over_c": {"min_exclusive": 0.1, "max_inclusive": 1.0},
+        "c_over_W": {"min_exclusive": 0.0, "max_exclusive": 1.0},
+        "phi_deg":  {"min_inclusive": 0.0, "max_inclusive": 180.0}
+      },
+      "equations": {
+        "9B.48": "KI = [integral_0_a h(x,a)*sigma(x) dx] * fw",
+        "9B.49": "h_90(x,a) = 2/sqrt(2*pi*(a-x)) * [1 + M1*(1-x/a)^0.5 + M2*(1-x/a) + M3*(1-x/a)^1.5]",
+        "9B.61": "h_0(x,a) = 2/sqrt(pi*x) * [1 + N1*(x/a)^0.5 + N2*(x/a) + N3*(x/a)^1.5]"
+      }
+    },
+    "embedded_infinite_polynomial": {
+      "id": "embedded_infinite_polynomial",
+      "name": "KPECL – Infinite Embedded Crack: 4th-Order Polynomial Stress",
+      "verified": true,
+      "verification_note": "Implemented from API 579-1/ASME FFS-1 2021 §9B.3.7, Eq.9B.71, Table 9B.4, p.9B-12/9B-60. Regression tests pass.",
+      "reference": "API 579-1/ASME FFS-1 2021 §9B.3.7.1, Reference [40], page 9B-12; Table 9B.4 page 9B-60",
+      "solver_function": "solve_KPECL",
+      "geometry_limits": {
+        "d1_over_t": {"min_inclusive": 0.1, "max_inclusive": 0.9},
+        "a_over_d1": {"min_inclusive": 0.2, "max_inclusive": 0.8}
+      },
+      "equations": {
+        "9B.71": "KI = [G0*(stress_sum) + G1*(...)*a/t + G2*(...)*a²/t² + G3*(...)*a³/t³ + G4*s4*(a/t)^4] * sqrt(pi*a)"
+      }
+    },
+    "elliptical_embedded_membrane_bending": {
+      "id": "elliptical_embedded_membrane_bending",
+      "name": "KPECE1 – Elliptical Embedded Crack: Membrane and Bending Stress",
+      "verified": true,
+      "verification_note": "Implemented from API 579-1/ASME FFS-1 2021 §9B.3.8, Eq.9B.72–9B.89, p.9B-12 to 9B-13. Regression tests pass.",
+      "reference": "API 579-1/ASME FFS-1 2021 §9B.3.8.1, Reference [4], page 9B-12 to 9B-13",
+      "solver_function": "solve_KPECE1",
+      "geometry_limits": {
+        "d1_over_t":   {"min_inclusive": 0.2, "max_inclusive": 0.8},
+        "a_over_c":    {"min_exclusive": 0.0, "max_exclusive": 1.0},
+        "c_over_W":    {"min_exclusive": 0.0, "max_exclusive": 1.0},
+        "phi_deg":     {"min_inclusive": -90.0, "max_inclusive": 90.0}
+      },
+      "equations": {
+        "9B.72": "KI = (Mm*sigma_me + Mb*sigma_be) * sqrt(pi*a/Q)",
+        "9B.73": "sigma_me = (sigma_m+pc) + sigma_b*(1 - 2*d_centre/t)",
+        "9B.74": "sigma_be = sigma_b*(2a/t)",
+        "9B.75": "Mm = H_phi * f_phi * fw",
+        "9B.86": "Mb = -(0.5 + 0.2591*alpha^1.5 - 0.09189*alpha^2.5)*f_phi*fw*f_beta*sin(phi)"
+      }
+    },
+    "elliptical_embedded_polynomial": {
+      "id": "elliptical_embedded_polynomial",
+      "name": "KPECE2 – Elliptical Embedded Crack: 4th-Order Polynomial Stress",
+      "verified": true,
+      "verification_note": "Implemented from API 579-1/ASME FFS-1 2021 §9B.3.9, Eq.9B.90–9B.96, Table 9B.5, p.9B-14/9B-61. LIMITED: Table 9B.5 in the supplied reference extract contains only a/c=0.125. This solver is disabled for a/c != 0.125. Regression tests pass for a/c=0.125.",
+      "reference": "API 579-1/ASME FFS-1 2021 §9B.3.9.1, Reference [40], page 9B-14; Table 9B.5 page 9B-61",
+      "solver_function": "solve_KPECE2",
+      "geometry_limits": {
+        "a_over_c": {"note": "Only a/c=0.125 supported; full Table 9B.5 needed for other values"},
+        "d1_over_t": {"min_inclusive": 0.1, "max_inclusive": 0.9},
+        "a_over_d1": {"min_inclusive": 0.2, "max_inclusive": 0.8},
+        "phi_deg":   {"min_inclusive": -90.0, "max_inclusive": 90.0}
+      },
+      "equations": {
+        "9B.90": "Same structure as Eq.9B.71 with sqrt(pi*a/Q)*fw",
+        "9B.91-9B.95": "Gi = sum(Ai,j * beta^j, j=0..6)",
+        "9B.96": "beta = 2*phi/pi"
+      }
+    }
+  }
+}
